@@ -3,7 +3,7 @@ import psycopg2.extras
 import streamlit as st
 
 CATEGORIES = ["Food", "Fixed costs", "Entertainment", "Daily necessities", "Medical", "Transportation", "Dining out", "Others"]
-WALLETS = ["Husband", "Wife", "Shared"]
+WALLETS = ["Eriko", "Shohta", "Shared"]
 
 
 def get_conn():
