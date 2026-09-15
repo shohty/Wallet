@@ -34,6 +34,15 @@ def add_expense(date: str, amount: int, category: str, wallet: str, memo: str = 
             )
 
 
+def update_expense(expense_id: int, date: str, amount: int, category: str, wallet: str, memo: str = ""):
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "UPDATE expenses SET date = %s, amount = %s, category = %s, wallet = %s, memo = %s WHERE id = %s",
+                (date, amount, category, wallet, memo, expense_id),
+            )
+
+
 def get_expenses(year: int, month: int) -> list[dict]:
     month_str = f"{year}-{month:02d}"
     with get_conn() as conn:

@@ -1,12 +1,25 @@
 import streamlit as st
 import pandas as pd
 from datetime import date
-from database import init_db, add_expense, get_expenses, delete_expense, CATEGORIES, WALLETS
+from database import init_db, add_expense, get_expenses, update_expense, delete_expense, CATEGORIES, WALLETS
 
 init_db()
 
 st.set_page_config(page_title="Eriko & Shohta Wallet", page_icon="🤑", layout="wide")
 st.title("Eriko & Shohta Wallet")
+
+
+@st.dialog("Edit payment")
+def edit_expense_dialog(expense: dict):
+    with st.form("edit_expense"):
+        exp_date = st.date_input("Date", value=date.fromisoformat(expense["date"]))
+        amount = st.number_input("Amount", min_value=1, step=100, value=int(expense["amount"]))
+        category = st.selectbox("Category", CATEGORIES, index=CATEGORIES.index(expense["category"]))
+        wallet = st.selectbox("Wallet", WALLETS, index=WALLETS.index(expense["wallet"]))
+        memo = st.text_input("Comments", value=expense["memo"] or "")
+        if st.form_submit_button("Save", use_container_width=True):
+            update_expense(int(expense["id"]), str(exp_date), int(amount), category, wallet, memo)
+            st.rerun()
 
 # ── サイドバー：月選択 & 支出追加 ──────────────────────────────────────
 with st.sidebar:
@@ -74,18 +87,16 @@ with col2:
 st.divider()
 st.subheader(f"{year}.{month}　expense list")
 
-display_df = df[["date", "wallet", "category", "amount", "memo", "id"]].rename(
-    columns={"date": "Date", "wallet": "Wallet", "category": "Category", "amount": "Amount", "memo": "Comments"}
-)
-
-for _, row in display_df.iterrows():
+for _, row in df[["date", "wallet", "category", "amount", "memo", "id"]].iterrows():
     with st.container():
-        c1, c2, c3, c4, c5, c6 = st.columns([2, 1, 2, 2, 3, 1])
-        c1.write(row["Date"])
-        c2.write(row["Wallet"])
-        c3.write(row["Category"])
-        c4.write(f"¥{row['Amount']:,}")
-        c5.write(row["Comments"] or "")
-        if c6.button("Delete", key=f"del_{row['id']}"):
+        c1, c2, c3, c4, c5, c6, c7 = st.columns([2, 1, 2, 2, 3, 1, 1])
+        c1.write(row["date"])
+        c2.write(row["wallet"])
+        c3.write(row["category"])
+        c4.write(f"¥{row['amount']:,}")
+        c5.write(row["memo"] or "")
+        if c6.button("Edit", key=f"edit_{row['id']}"):
+            edit_expense_dialog(row.to_dict())
+        if c7.button("Delete", key=f"del_{row['id']}"):
             delete_expense(int(row["id"]))
             st.rerun()
