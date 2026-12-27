@@ -1,9 +1,12 @@
 import streamlit as st
 import pandas as pd
 from datetime import date
-from database import init_db, add_expense, get_expenses, update_expense, delete_expense, CATEGORIES, WALLETS
+from database import ( init_db, add_expense, get_expenses, update_expense, delete_expense, get_categories, add_category, WALLETS,
+)
+from period import billing_month, billing_period, calendar_period
 
 init_db()
+categories = get_categories()
 
 st.set_page_config(page_title="Eriko & Shohta Wallet", page_icon="🤑", layout="wide")
 st.title("Eriko & Shohta Wallet")
@@ -14,7 +17,7 @@ def edit_expense_dialog(expense: dict):
     with st.form("edit_expense"):
         exp_date = st.date_input("Date", value=date.fromisoformat(expense["date"]))
         amount = st.number_input("Amount", min_value=1, step=100, value=int(expense["amount"]))
-        category = st.selectbox("Category", CATEGORIES, index=CATEGORIES.index(expense["category"]))
+        category = st.selectbox("Category", categories, index=categories.index(expense["category"]))
         wallet = st.selectbox("Wallet", WALLETS, index=WALLETS.index(expense["wallet"]))
         memo = st.text_input("Comments", value=expense["memo"] or "")
         if st.form_submit_button("Save", use_container_width=True):
@@ -23,17 +26,23 @@ def edit_expense_dialog(expense: dict):
 
 # ── サイドバー：月選択 & 支出追加 ──────────────────────────────────────
 with st.sidebar:
-    st.header("Select Month")
-    today = date.today()
-    year = st.number_input("Year", min_value=2025, max_value=2100, value=today.year)
-    month = st.selectbox("Month", list(range(1, 13)), index=today.month - 1)
+   st.header("Select Month")
+   today = date.today()
+   use_billing = st.toggle("Credit card period", value=True)
+   # Default to the bill that today's spending goes on
+   default_year, default_month = billing_month(today) if use_billing else (today.year, today.month)
+   year = st.number_input("Year", min_value=2025, max_value=2100, value=default_year)
+   month = st.selectbox("Month", list(range(1, 13)), index=default_month - 1)
 
-    st.divider()
-    st.header("Add payments")
-    with st.form("add_expense", clear_on_submit=True):
+   get_period = billing_period if use_billing else calendar_period
+   start, end = get_period(int(year), int(month))
+   st.caption(f"{start:%Y/%m/%d} – {end:%Y/%m/%d}")
+   st.divider()
+   st.header("Add payments")
+   with st.form("add_expense", clear_on_submit=True):
         exp_date = st.date_input("Date", value=today)
         amount = st.number_input("Amount", min_value=1, step=100)
-        category = st.selectbox("Category", CATEGORIES)
+        category = st.selectbox("Category", categories)
         wallet = st.selectbox("Wallet", WALLETS)
         memo = st.text_input("Comments")
         submitted = st.form_submit_button("Add", use_container_width=True)
@@ -41,9 +50,19 @@ with st.sidebar:
             add_expense(str(exp_date), int(amount), category, wallet, memo)
             st.success("Successfully added")
             st.rerun()
+   with st.expander("Add a category"):
+        with st.form("add_category", clear_on_submit=True):
+            new_category = st.text_input("Name").strip()
+            if st.form_submit_button("Add category", use_container_width=True):
+                if not new_category:
+                    st.warning("Enter a name")
+                elif add_category(new_category):
+                    st.rerun()
+                else:
+                    st.warning(f"'{new_category}' already exists")
 
 # ── メイン：集計表示 ────────────────────────────────────────────────────
-expenses = get_expenses(int(year), int(month))
+expenses = get_expenses(str(start), str(end))
 
 if not expenses:
     st.info(f"No data for {year}.{month}. Add them from the side bar.")
