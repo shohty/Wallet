@@ -10,6 +10,8 @@ def get_conn():
     return psycopg2.connect(st.secrets["DATABASE_URL"])
 
 
+# Once per server start: ALTER TABLE locks the table, so keep it off every rerun
+@st.cache_resource(show_spinner=False)
 def init_db():
     with get_conn() as conn:
         with conn.cursor() as cur:
@@ -23,6 +25,8 @@ def init_db():
                     memo TEXT
                 )
             """)
+            # Who the expense was for. Everything recorded before this column was shared
+            cur.execute("ALTER TABLE expenses ADD COLUMN IF NOT EXISTS beneficiary TEXT NOT NULL DEFAULT 'Both'")
             cur.execute("""
                 CREATE TABLE IF NOT EXISTS categories (
                     id SERIAL PRIMARY KEY,
@@ -38,12 +42,12 @@ def init_db():
                 )
 
 
-def add_expense(date: str, amount: int, category: str, wallet: str, memo: str = ""):
+def add_expense(date: str, amount: int, category: str, wallet: str, beneficiary: str, memo: str = ""):
     with get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute(
-                "INSERT INTO expenses (date, amount, category, wallet, memo) VALUES (%s, %s, %s, %s, %s)",
-                (date, amount, category, wallet, memo),
+                "INSERT INTO expenses (date, amount, category, wallet, beneficiary, memo) VALUES (%s, %s, %s, %s, %s, %s)",
+                (date, amount, category, wallet, beneficiary, memo),
             )
 
 def get_categories() -> list[str]:
@@ -63,12 +67,12 @@ def add_category(name: str) -> bool:
             )
             return cur.rowcount == 1
 
-def update_expense(expense_id: int, date: str, amount: int, category: str, wallet: str, memo: str = ""):
+def update_expense(expense_id: int, date: str, amount: int, category: str, wallet: str, beneficiary: str, memo: str = ""):
     with get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute(
-                "UPDATE expenses SET date = %s, amount = %s, category = %s, wallet = %s, memo = %s WHERE id = %s",
-                (date, amount, category, wallet, memo, expense_id),
+                "UPDATE expenses SET date = %s, amount = %s, category = %s, wallet = %s, beneficiary = %s, memo = %s WHERE id = %s",
+                (date, amount, category, wallet, beneficiary, memo, expense_id),
             )
 
 def get_expenses(start: str, end: str) -> list[dict]:

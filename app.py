@@ -4,12 +4,16 @@ from datetime import date
 from database import ( init_db, add_expense, get_expenses, update_expense, delete_expense, get_categories, add_category, WALLETS,
 )
 from period import billing_month, billing_period, calendar_period
+from settlement import BENEFICIARIES, BOTH, PEOPLE, owed_to_shared, settle
 
 init_db()
 categories = get_categories()
 
 st.set_page_config(page_title="Eriko & Shohta Wallet", page_icon="🤑", layout="wide")
 st.title("Eriko & Shohta Wallet")
+
+
+FOR_HELP = "Both: split in half. A name: that person's own spending."
 
 
 @st.dialog("Edit payment")
@@ -19,9 +23,10 @@ def edit_expense_dialog(expense: dict):
         amount = st.number_input("Amount", min_value=1, step=100, value=int(expense["amount"]))
         category = st.selectbox("Category", categories, index=categories.index(expense["category"]))
         wallet = st.selectbox("Wallet", WALLETS, index=WALLETS.index(expense["wallet"]))
+        beneficiary = st.selectbox("For", BENEFICIARIES, index=BENEFICIARIES.index(expense["beneficiary"]), help=FOR_HELP)
         memo = st.text_input("Comments", value=expense["memo"] or "")
         if st.form_submit_button("Save", use_container_width=True):
-            update_expense(int(expense["id"]), str(exp_date), int(amount), category, wallet, memo)
+            update_expense(int(expense["id"]), str(exp_date), int(amount), category, wallet, beneficiary, memo)
             st.rerun()
 
 # ── サイドバー：月選択 & 支出追加 ──────────────────────────────────────
@@ -44,10 +49,11 @@ with st.sidebar:
         amount = st.number_input("Amount", min_value=1, step=100)
         category = st.selectbox("Category", categories)
         wallet = st.selectbox("Wallet", WALLETS)
+        beneficiary = st.selectbox("For", BENEFICIARIES, help=FOR_HELP)
         memo = st.text_input("Comments")
         submitted = st.form_submit_button("Add", use_container_width=True)
         if submitted:
-            add_expense(str(exp_date), int(amount), category, wallet, memo)
+            add_expense(str(exp_date), int(amount), category, wallet, beneficiary, memo)
             st.success("Successfully added")
             st.rerun()
    with st.expander("Add a category"):
@@ -71,51 +77,79 @@ if not expenses:
 df = pd.DataFrame(expenses)
 df["amount"] = df["amount"].astype(int)
 
-total = df["amount"].sum()
-st.metric("In total", f"¥{total:,}")
 
-col1, col2 = st.columns(2)
-
-# カテゴリ別集計
-with col1:
-    st.subheader("By Categories")
-    cat_df = (
-        df.groupby("category")["amount"]
+def show_totals(data: pd.DataFrame, column: str, label: str):
+    totals = (
+        data.groupby(column)["amount"]
         .sum()
         .reset_index()
-        .rename(columns={"category": "Category", "amount": "Amount"})
+        .rename(columns={column: label, "amount": "Amount"})
         .sort_values("Amount", ascending=False)
     )
-    cat_df["Amount"] = cat_df["Amount"].apply(lambda x: f"¥{x:,}")
-    st.dataframe(cat_df, use_container_width=True, hide_index=True)
+    totals["Amount"] = totals["Amount"].apply(lambda x: f"¥{x:,.0f}")
+    st.dataframe(totals, use_container_width=True, hide_index=True)
 
-# 財布別集計
-with col2:
-    st.subheader("By wallets")
-    wallet_df = (
-        df.groupby("wallet")["amount"]
-        .sum()
-        .reset_index()
-        .rename(columns={"wallet": "Wallet", "amount": "Amount"})
-        .sort_values("Amount", ascending=False)
-    )
-    wallet_df["Amount"] = wallet_df["Amount"].apply(lambda x: f"¥{x:,}")
-    st.dataframe(wallet_df, use_container_width=True, hide_index=True)
 
-# 明細一覧
-st.divider()
-st.subheader(f"{year}.{month}　expense list")
+def show_expense_list(data: pd.DataFrame):
+    for _, row in data.iterrows():
+        with st.container():
+            c1, c2, c3, c4, c5, c6, c7 = st.columns([2, 1, 2, 2, 3, 1, 1])
+            c1.write(row["date"])
+            c2.write(row["wallet"])
+            c3.write(row["category"])
+            c4.write(f"¥{row['amount']:,}")
+            c5.write(row["memo"] or "")
+            if c6.button("Edit", key=f"edit_{row['id']}"):
+                edit_expense_dialog(row.to_dict())
+            if c7.button("Delete", key=f"del_{row['id']}"):
+                delete_expense(int(row["id"]))
+                st.rerun()
 
-for _, row in df[["date", "wallet", "category", "amount", "memo", "id"]].iterrows():
-    with st.container():
-        c1, c2, c3, c4, c5, c6, c7 = st.columns([2, 1, 2, 2, 3, 1, 1])
-        c1.write(row["date"])
-        c2.write(row["wallet"])
-        c3.write(row["category"])
-        c4.write(f"¥{row['amount']:,}")
-        c5.write(row["memo"] or "")
-        if c6.button("Edit", key=f"edit_{row['id']}"):
-            edit_expense_dialog(row.to_dict())
-        if c7.button("Delete", key=f"del_{row['id']}"):
-            delete_expense(int(row["id"]))
-            st.rerun()
+
+shared_df = df[df["beneficiary"] == BOTH]
+shared_tab, *person_tabs = st.tabs(["Shared", *PEOPLE])
+
+# ── 共用タブ：折半する支出と精算 ────────────────────────────────────────
+with shared_tab:
+    payer, receiver, yen = settle(expenses)
+    if yen:
+        st.info(f"**{payer} → {receiver}: ¥{yen:,}** to even out this period")
+    else:
+        st.success("Even: nothing to settle for this period")
+    for person in PEOPLE:
+        to_return = owed_to_shared(expenses, person)
+        if to_return:
+            st.warning(f"{person} → Shared wallet: ¥{to_return:,} (personal spending)")
+
+    st.metric("In total", f"¥{shared_df['amount'].sum():,}")
+    if shared_df.empty:
+        st.caption("No shared expenses in this period.")
+    else:
+        col1, col2 = st.columns(2)
+        with col1:
+            st.subheader("By Categories")
+            show_totals(shared_df, "category", "Category")
+        with col2:
+            st.subheader("By wallets")
+            show_totals(shared_df, "wallet", "Wallet")
+        st.divider()
+        st.subheader(f"{year}.{month}　expense list")
+        show_expense_list(shared_df)
+
+# ── 個人タブ：個人の支出 + 共用分の半額 ─────────────────────────────────
+for person, tab in zip(PEOPLE, person_tabs):
+    with tab:
+        personal_df = df[df["beneficiary"] == person]
+        half_df = shared_df.assign(amount=shared_df["amount"] / 2)
+        personal, half = personal_df["amount"].sum(), half_df["amount"].sum()
+
+        st.metric(f"{person}'s spending", f"¥{personal + half:,.0f}")
+        st.caption(f"Personal ¥{personal:,} + half of shared ¥{half:,.0f}")
+        st.subheader("By Categories")
+        show_totals(pd.concat([personal_df, half_df]), "category", "Category")
+        st.divider()
+        st.subheader(f"{year}.{month}　personal list")
+        if personal_df.empty:
+            st.caption("No personal expenses in this period.")
+        else:
+            show_expense_list(personal_df)
