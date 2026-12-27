@@ -1,11 +1,13 @@
 import re
+import altair as alt
 import streamlit as st
 import pandas as pd
 from datetime import date
 from database import ( init_db, add_expense, get_expenses, update_expense, delete_expense, get_categories, add_category, WALLETS,
 )
-from period import billing_month, billing_period, calendar_period
+from period import billing_month, billing_period, calendar_period, recent_months
 from settlement import BENEFICIARIES, BOTH, PEOPLE, owed_to_shared, settle
+from trends import monthly_totals
 
 init_db()
 categories = get_categories()
@@ -121,7 +123,7 @@ def show_expense_list(data: pd.DataFrame):
 
 
 shared_df = df[df["beneficiary"] == BOTH]
-shared_tab, *person_tabs = st.tabs(["Shared", *PEOPLE])
+shared_tab, *person_tabs, trend_tab = st.tabs(["Shared", *PEOPLE, "Trends"])
 
 # ── 共用タブ：折半する支出と精算 ────────────────────────────────────────
 with shared_tab:
@@ -167,3 +169,46 @@ for person, tab in zip(PEOPLE, person_tabs):
             st.caption("No personal expenses in this period.")
         else:
             show_expense_list(personal_df)
+
+# ── 推移タブ：カテゴリごとの月次推移 ────────────────────────────────────
+TREND_MONTHS = 12
+ALL_CATEGORIES = "All categories"
+
+with trend_tab:
+    view = st.radio("Whose spending", ["Shared", *PEOPLE], horizontal=True)
+    selected = st.selectbox("Category", [ALL_CATEGORIES, *categories], key="trend_category")
+
+    # Up to 12 months, ending at the month selected in the sidebar
+    months = recent_months(int(year), int(month), TREND_MONTHS)
+    first_day, _ = get_period(*months[0])
+    month_of = billing_month if use_billing else lambda d: (d.year, d.month)
+    table = monthly_totals(
+        get_expenses(str(first_day), str(end)),
+        months,
+        month_of,
+        person=None if view == "Shared" else view,
+    )
+
+    if table.empty:
+        st.caption("No expenses in these months.")
+    else:
+        # A category that was never used has no column yet
+        series = table.sum(axis=1) if selected == ALL_CATEGORIES else table.get(selected, table.sum(axis=1) * 0)
+        chart_df = series.rename("Amount").rename_axis("Month").reset_index()
+        chart = (
+            alt.Chart(chart_df)
+            .mark_bar(size=24, cornerRadiusTopLeft=4, cornerRadiusTopRight=4)
+            .encode(
+                x=alt.X("Month:N", title=None, sort=None, axis=alt.Axis(labelAngle=0, labelOverlap=True)),
+                y=alt.Y("Amount:Q", title=None, axis=alt.Axis(format=",.0f", tickCount=5)),
+                tooltip=["Month:N", alt.Tooltip("Amount:Q", format=",.0f", title="Amount (¥)")],
+            )
+        )
+        st.subheader(f"{selected} by month (¥)")
+        st.altair_chart(chart, use_container_width=True)
+
+        # Categories as rows and the newest month first, so it reads well on phones
+        by_category = table.T[table.index[::-1]]
+        by_category = by_category.sort_values(by_category.columns[0], ascending=False)
+        by_category.loc["Total"] = by_category.sum()
+        st.dataframe(by_category.map(lambda x: f"¥{x:,.0f}"), use_container_width=True)

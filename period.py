@@ -17,3 +17,9 @@ def billing_period(year: int, month: int) -> tuple[date, date]:
 
 def calendar_period(year: int, month: int) -> tuple[date, date]:
     return date(year, month, 1), date(year, month, monthrange(year, month)[1])
+
+
+def recent_months(year: int, month: int, count: int) -> list[tuple[int, int]]:
+    """Return `count` months ending at (year, month), oldest first."""
+    last = year * 12 + month - 1
+    return [(i // 12, i % 12 + 1) for i in range(last - count + 1, last + 1)]
