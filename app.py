@@ -1,3 +1,4 @@
+import re
 import streamlit as st
 import pandas as pd
 from datetime import date
@@ -16,6 +17,10 @@ st.title("Eriko & Shohta Wallet")
 FOR_HELP = "Both: split in half. A name: that person's own spending."
 
 
+def escape_markdown(text: str) -> str:
+    return re.sub(r"([\\`*_{}\[\]()<>#+\-.!|~$:])", r"\\\1", text)
+
+
 @st.dialog("Edit payment")
 def edit_expense_dialog(expense: dict):
     with st.form("edit_expense"):
@@ -28,6 +33,9 @@ def edit_expense_dialog(expense: dict):
         if st.form_submit_button("Save", use_container_width=True):
             update_expense(int(expense["id"]), str(exp_date), int(amount), category, wallet, beneficiary, memo)
             st.rerun()
+    if st.button("Delete", icon=":material/delete:", use_container_width=True):
+        delete_expense(int(expense["id"]))
+        st.rerun()
 
 # ── サイドバー：月選択 & 支出追加 ──────────────────────────────────────
 with st.sidebar:
@@ -76,6 +84,7 @@ if not expenses:
 
 df = pd.DataFrame(expenses)
 df["amount"] = df["amount"].astype(int)
+df["memo"] = df["memo"].fillna("")
 
 
 def show_totals(data: pd.DataFrame, column: str, label: str):
@@ -91,19 +100,24 @@ def show_totals(data: pd.DataFrame, column: str, label: str):
 
 
 def show_expense_list(data: pd.DataFrame):
+    # Horizontal containers stay on one line on phones, where st.columns would stack.
+    # Without nowrap, a long comment pushes the amount onto the next line
+    st.html("""<style>
+        [class*="st-key-row_"] { flex-wrap: nowrap; padding: 0.5rem 0.75rem; }
+        [class*="st-key-row_"] > :first-child { min-width: 0; overflow-wrap: anywhere; }
+        [class*="st-key-row_"] > :not(:first-child) { flex-shrink: 0; }
+    </style>""")
     for _, row in data.iterrows():
-        with st.container():
-            c1, c2, c3, c4, c5, c6, c7 = st.columns([2, 1, 2, 2, 3, 1, 1])
-            c1.write(row["date"])
-            c2.write(row["wallet"])
-            c3.write(row["category"])
-            c4.write(f"¥{row['amount']:,}")
-            c5.write(row["memo"] or "")
-            if c6.button("Edit", key=f"edit_{row['id']}"):
+        title = escape_markdown(row["memo"] or row["category"])
+        details = [row["date"][5:].replace("-", "/"), row["wallet"]]
+        if row["memo"]:
+            details.insert(1, row["category"])
+        details = escape_markdown(" · ".join(details))
+        with st.container(key=f"row_{row['id']}", horizontal=True, vertical_alignment="center", border=True):
+            st.markdown(f"**{title}**  \n:small[:gray[{details}]]", width="stretch")
+            st.markdown(f"**¥{row['amount']:,}**", width="content")
+            if st.button("", icon=":material/edit:", key=f"edit_{row['id']}", help="Edit or delete", type="tertiary"):
                 edit_expense_dialog(row.to_dict())
-            if c7.button("Delete", key=f"del_{row['id']}"):
-                delete_expense(int(row["id"]))
-                st.rerun()
 
 
 shared_df = df[df["beneficiary"] == BOTH]
